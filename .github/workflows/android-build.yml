@@ -20,18 +20,26 @@ jobs:
       - name: Checkout build files
         uses: actions/checkout@v4
 
-      - name: Check required files
+      - name: Locate patch and branding files
         shell: bash
         run: |
           set -euo pipefail
-          test -f LimonLauncher-phase1-changes.patch || {
-            echo "::error::LimonLauncher-phase1-changes.patch repo kökünde bulunamadı."
+          PATCH_FILE=$(ls -1 *.patch 2>/dev/null | head -n 1 || true)
+          ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1 || true)
+
+          test -n "$PATCH_FILE" || {
+            echo "::error::Repo kökünde .patch dosyası bulunamadı."
             exit 1
           }
-          test -f LimonLauncher-branding-patch-fixed.zip || {
-            echo "::error::LimonLauncher-branding-patch-fixed.zip repo kökünde bulunamadı."
+          test -n "$ZIP_FILE" || {
+            echo "::error::Repo kökünde .zip dosyası bulunamadı."
             exit 1
           }
+
+          echo "PATCH_FILE=$PATCH_FILE" >> "$GITHUB_ENV"
+          echo "ZIP_FILE=$ZIP_FILE" >> "$GITHUB_ENV"
+          echo "Bulunan patch: $PATCH_FILE"
+          echo "Bulunan zip: $ZIP_FILE"
 
       - name: Clone Zalith Launcher 2 source
         run: |
@@ -42,19 +50,23 @@ jobs:
         working-directory: upstream
         run: |
           set -euo pipefail
-          patch --batch --forward --dry-run -p1 \
-            < ../LimonLauncher-phase1-changes.patch
-          patch --batch --forward -p1 \
-            < ../LimonLauncher-phase1-changes.patch
+          patch --batch --forward --dry-run -p1 < "../${PATCH_FILE}"
+          patch --batch --forward -p1 < "../${PATCH_FILE}"
 
       - name: Apply Limon branding assets
+        shell: bash
         run: |
           set -euo pipefail
           mkdir -p branding
-          unzip -q LimonLauncher-branding-patch-fixed.zip -d branding
-          BRANDING_ROOT="branding/LimonLauncher-branding-patch.zip"
-          test -d "$BRANDING_ROOT/ZalithLauncher"
-          cp -a "$BRANDING_ROOT/ZalithLauncher/." upstream/ZalithLauncher/
+          unzip -q "$ZIP_FILE" -d branding
+
+          TARGET_DIR=$(find branding -maxdepth 3 -type d -name "ZalithLauncher" | head -n 1 || true)
+          test -n "$TARGET_DIR" || {
+            echo "::error::ZIP içinde ZalithLauncher klasörü bulunamadı."
+            exit 1
+          }
+
+          cp -a "$TARGET_DIR/." upstream/ZalithLauncher/
           test -s upstream/ZalithLauncher/src/main/res/drawable/img_launcher.png
           test -s upstream/ZalithLauncher/src/main/res/drawable-nodpi/limon_launcher_foreground.png
 
@@ -111,6 +123,7 @@ jobs:
         working-directory: upstream
         run: |
           set -euo pipefail
+          export ORG_GRADLE_PROJECT_org.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
           chmod +x gradlew
           ./gradlew :ZalithLauncher:assembleDebug -Darch=arm64 --stacktrace
 
@@ -119,7 +132,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: LimonLauncher-ARM64-Debug
-          # Artifact paths are relative to the repository workspace root.
           path: upstream/ZalithLauncher/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
